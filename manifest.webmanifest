@@ -1,10 +1,10 @@
 {
-  "id": "./",
+  "id": "https://hedgeplays2.github.io/Sonic-CD-Web/",
   "name": "Sonic CD",
   "short_name": "Sonic CD",
   "description": "Play Sonic CD in your browser with touchscreen controls.",
-  "start_url": "./",
-  "scope": "./",
+  "start_url": "https://hedgeplays2.github.io/Sonic-CD-Web/",
+  "scope": "https://hedgeplays2.github.io/Sonic-CD-Web/",
   "display": "standalone",
   "orientation": "landscape",
   "background_color": "#000000",
