@@ -53,11 +53,12 @@
     return ensureZipReader().then(function(){return JSZip.loadAsync(file);}).then(function(zip){
       var paths=Object.keys(zip.files).filter(function(p){return !zip.files[p].dir;});
       var iniPath=paths.find(function(p){return /(^|\/)mod\.ini$/i.test(p);});
-      if(!iniPath)throw new Error('This ZIP is not an RSDKv5 mod: it must contain a mod.ini file.');
+      if(!iniPath)throw new Error('This ZIP is not an RSDKv3 mod: it must contain a mod.ini file.');
       return zip.file(iniPath).async('string').then(function(raw){
         var ini=parseIni(raw),base=iniPath.slice(0,iniPath.lastIndexOf('/')+1);
         var modPaths=paths.filter(function(p){return p.indexOf(base)===0;}).map(function(p){return p.slice(base.length);});
-        return {name:ini.name||file.name.replace(/\.zip$/i,''),author:ini.author||'Unknown',version:ini.version||'Unspecified',description:ini.description||'RSDKv5 mod package.',categories:inferCategories(modPaths),format:'RSDKv5 Mod',files:modPaths.length,hasModInfo:true,modFolder:base||'(ZIP root)',targetVersion:ini.targetversion||'5',logicFile:ini.logicfile||''};
+        if(!modPaths.some(function(p){return /^(Data|Videos)\//i.test(p);}))throw new Error('This RSDKv3 mod must include a Data/ or Videos/ folder beside mod.ini.');
+        return {name:ini.name||file.name.replace(/\.zip$/i,''),author:ini.author||'Unknown',version:ini.version||'Unspecified',description:ini.description||'RSDKv3 mod package.',categories:inferCategories(modPaths),format:'RSDKv3 Mod',files:modPaths.length,hasModInfo:true,modFolder:base||'(ZIP root)',targetVersion:ini.targetversion||'3',txtScripts:String(ini.txtscripts||'false').toLowerCase()==='true'};
       });
     });
   }
@@ -69,14 +70,14 @@
       return zip.generateAsync({type:'blob',compression:'DEFLATE',compressionOptions:{level:4}}).then(function(blob){
         var folder=(files[0].webkitRelativePath||files[0].name).split('/')[0];
         var named=new File([blob],folder+'.zip',{type:'application/zip'});
-        return readModZip(named).then(function(info){info.format='RSDKv5 Folder';return {file:named,info:info};});
+        return readModZip(named).then(function(info){info.format='RSDKv3 Folder';return {file:named,info:info};});
       });
     });
   }
   function buildUI(){
     if($('mod-manager'))return;
     var host=document.createElement('section');host.id='mod-manager';host.setAttribute('role','dialog');host.setAttribute('aria-modal','true');host.setAttribute('aria-labelledby','mm-title');
-    host.innerHTML='<div class="mm-window"><div class="mm-head"><div><div class="mm-kicker">Sonic CD Web</div><h2 id="mm-title">Mod Library</h2></div><button class="mm-close" id="mm-close" type="button">Close ✕</button></div><div class="mm-body"><div class="mm-warning"><b>Mod runtime status:</b> This build can import, inspect, store, export, and remove mod packages. The current remote game engine does not expose a mod-loading API, so imported mods are <b>not yet applied inside gameplay</b>. No uploaded scripts are executed.</div><div class="mm-actions"><button class="mm-primary" id="mm-import" type="button">＋ Import ZIP</button><button class="mm-secondary" id="mm-import-folder" type="button">Import mod folder</button><input id="mm-file" type="file" accept=".zip,application/zip" hidden><input id="mm-folder" type="file" webkitdirectory directory multiple hidden><button class="mm-secondary" id="mm-export-all" type="button">Export library list</button><span class="mm-count" id="mm-count">0 packages</span></div><div class="mm-progress" id="mm-progress"><i id="mm-progress-bar"></i></div><div class="mm-status" id="mm-status" aria-live="polite"></div><div class="mm-list" id="mm-list"><div class="mm-empty">Your mod library is empty. Import an RSDKv5 mod folder or a ZIP containing mod.ini to get started.</div></div><div class="mm-foot">Supported format: RSDKv5 mod folders or ZIPs containing <code>mod.ini</code> and mod assets. A <code>Data.rsdk</code> game archive is not itself a mod. Files stay in this browser on this device. Gameplay activation requires a mod-enabled engine.</div></div></div>';
+    host.innerHTML='<div class="mm-window"><div class="mm-head"><div><div class="mm-kicker">Sonic CD Web</div><h2 id="mm-title">Mod Library</h2></div><button class="mm-close" id="mm-close" type="button">Close ✕</button></div><div class="mm-body"><div class="mm-warning"><b>Mod runtime status:</b> This build can import, inspect, store, export, and remove mod packages. The current remote game engine does not expose a mod-loading API, so imported mods are <b>not yet applied inside gameplay</b>. No uploaded scripts are executed.</div><div class="mm-actions"><button class="mm-primary" id="mm-import" type="button">＋ Import ZIP</button><button class="mm-secondary" id="mm-import-folder" type="button">Import mod folder</button><input id="mm-file" type="file" accept=".zip,application/zip" hidden><input id="mm-folder" type="file" webkitdirectory directory multiple hidden><button class="mm-secondary" id="mm-export-all" type="button">Export library list</button><span class="mm-count" id="mm-count">0 packages</span></div><div class="mm-progress" id="mm-progress"><i id="mm-progress-bar"></i></div><div class="mm-status" id="mm-status" aria-live="polite"></div><div class="mm-list" id="mm-list"><div class="mm-empty">Your mod library is empty. Import an RSDKv3 mod folder or a ZIP containing mod.ini to get started.</div></div><div class="mm-foot">Supported format: RSDKv3 mod folders or ZIPs containing <code>mod.ini</code> and mod assets. A <code>Data.rsdk</code> game archive is not itself a mod. Files stay in this browser on this device. Gameplay activation requires a mod-enabled engine.</div></div></div>';
     document.body.appendChild(host);
     $('mm-close').addEventListener('click',close);
     host.addEventListener('click',function(e){if(e.target===host)close();});
@@ -107,13 +108,13 @@
     }).catch(function(err){progress(false,0);status(err&&err.message?err.message:'Could not import this package.');});
   }
   function importFolder(files){
-    status('Packing and checking RSDKv5 mod folder…');progress(true,10);
+    status('Packing and checking RSDKv3 mod folder…');progress(true,10);
     readModFolder(files).then(function(result){
       progress(true,75);
       var file=result.file,info=result.info;
       var record=Object.assign({id:id(),fileName:file.name,size:file.size,addedAt:new Date().toISOString(),blob:file},info);
       return transaction('readwrite',function(store){store.put(record);}).then(function(){
-        progress(false,0);status('Imported '+info.name+' as an RSDKv5 mod package.');render();
+        progress(false,0);status('Imported '+info.name+' as an RSDKv3 mod package.');render();
       });
     }).catch(function(err){progress(false,0);status(err&&err.message?err.message:'Could not import this mod folder.');});
   }
