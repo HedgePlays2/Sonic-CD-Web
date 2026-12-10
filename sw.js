@@ -1,8 +1,10 @@
 /* Sonic CD PWA app-shell cache. The large game engine/data are hosted remotely. */
-const CACHE_NAME = 'sonic-cd-pwa-v3';
+const CACHE_NAME = 'sonic-cd-pwa-v4';
 const APP_SHELL = [
   './',
   './index.html',
+  './mod-manager.js',
+  './mod-manager.css',
   './manifest.webmanifest',
   './soniccd.webp?v=2'
 ];
