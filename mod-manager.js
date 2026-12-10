@@ -57,8 +57,6 @@
       return zip.file(iniPath).async('string').then(function(raw){
         var ini=parseIni(raw),base=iniPath.slice(0,iniPath.lastIndexOf('/')+1);
         var modPaths=paths.filter(function(p){return p.indexOf(base)===0;}).map(function(p){return p.slice(base.length);});
-        if(!modPaths.some(function(p){return /^Data\//i.test(p)||p.indexOf('/')!==-1;}))
-          throw new Error('The mod package has no Data folder or nested mod assets.');
         return {name:ini.name||file.name.replace(/\.zip$/i,''),author:ini.author||'Unknown',version:ini.version||'Unspecified',description:ini.description||'RSDKv5 mod package.',categories:inferCategories(modPaths),format:'RSDKv5 Mod',files:modPaths.length,hasModInfo:true,modFolder:base||'(ZIP root)',targetVersion:ini.targetversion||'5',logicFile:ini.logicfile||''};
       });
     });
