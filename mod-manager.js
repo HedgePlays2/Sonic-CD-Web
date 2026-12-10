@@ -25,6 +25,34 @@
     });});
   }
   function allMods(){return openDB().then(function(db){return new Promise(function(resolve,reject){var r=db.transaction(STORE,'readonly').objectStore(STORE).getAll();r.onsuccess=function(){resolve(r.result||[]);};r.onerror=function(){reject(r.error);};});});}
+  function safeFolderName(value){var name=String(value||'mod').normalize('NFKD').replace(/[^A-Za-z0-9_-]+/g,'-').replace(/^-+|-+$/g,'').slice(0,48);return name||'mod';}
+  // Convert queued ZIP packages into the directory layout expected by the RSDKv3 loader.
+  function prepareRuntimeMount(){
+    return ensureZipReader().then(allMods).then(function(mods){
+      mods=mods.filter(function(m){return m.enabled===true;}).sort(function(a,b){return String(a.addedAt).localeCompare(String(b.addedAt));});
+      var files=[],folders=[];
+      return mods.reduce(function(chain,mod,index){return chain.then(function(){
+        return JSZip.loadAsync(mod.blob).then(function(zip){
+          var paths=Object.keys(zip.files).filter(function(p){return !zip.files[p].dir;});
+          var iniPath=paths.find(function(p){var q=p.toLowerCase();return q==='mod.ini'||q.endsWith('/mod.ini');});
+          if(!iniPath)throw new Error('Queued mod '+mod.name+' is missing mod.ini.');
+          var base=iniPath.slice(0,iniPath.lastIndexOf('/')+1),folder='mod-'+safeFolderName(mod.id||mod.name)+'-'+index;
+          var relative=paths.filter(function(p){return p.indexOf(base)===0;}).map(function(p){return p.slice(base.length);});
+          if(!relative.some(function(p){var q=p.toLowerCase();return q.startsWith('data/')||q.startsWith('videos/');}))throw new Error('Queued mod '+mod.name+' has no Data/ or Videos/ folder.');
+          folders.push(folder);
+          return relative.reduce(function(fileChain,path){return fileChain.then(function(){
+            if(!path||path.charAt(0)==='/'||path.split('/').some(function(part){return part==='..'||part==='.';}))return;
+            var entry=zip.file(base+path);if(!entry)return;
+            return entry.async('uint8array').then(function(bytes){files.push({path:'mods/'+folder+'/'+path,bytes:bytes});});
+          });},Promise.resolve());
+        });
+      });},Promise.resolve()).then(function(){
+        var config='[mods]\\n'+folders.map(function(folder){return folder+'=true';}).join('\\n')+'\\n';
+        files.push({path:'mods/modconfig.ini',bytes:new TextEncoder().encode(config)});
+        return {files:files,modconfig:config,enabledCount:mods.length};
+      });
+    });
+  }
   function esc(s){return String(s||'').replace(/[&<>"']/g,function(c){return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c];});}
   function id(){return 'mod-'+Date.now().toString(36)+'-'+Math.random().toString(36).slice(2,8);}
   function inferCategories(paths){
@@ -101,7 +129,7 @@
     var inspect=readModZip(file);
     inspect.then(function(info){
       progress(true,75);
-      var record=Object.assign({id:id(),fileName:file.name,size:file.size,addedAt:new Date().toISOString(),blob:file},info);
+      var record=Object.assign({id:id(),fileName:file.name,size:file.size,addedAt:new Date().toISOString(),blob:file,enabled:false},info);
       return transaction('readwrite',function(store){store.put(record);}).then(function(){
         progress(false,0);status('Added '+info.name+' to your local library.');render();
       });
@@ -127,8 +155,9 @@
       $('mm-list').innerHTML=mods.map(function(m){
         var tags=(m.categories||[]).map(function(c){return '<span class="mm-tag">'+esc(c)+'</span>';}).join('');
         var size=m.size<1048576?(m.size/1024).toFixed(0)+' KB':(m.size/1048576).toFixed(1)+' MB';
-        return '<article class="mm-card"><div class="mm-fileicon">'+esc(m.format)+'</div><div class="mm-info"><div class="mm-name">'+esc(m.name)+'</div><div class="mm-meta">'+esc(m.author)+' · '+esc(m.version)+' · '+size+(m.files?' · '+m.files+' files':'')+'<br>'+esc(m.description)+'</div><div class="mm-tags">'+tags+'</div></div><button class="mm-remove" data-remove="'+esc(m.id)+'" type="button">Remove</button></article>';
+        return '<article class="mm-card"><div class="mm-fileicon">'+esc(m.format)+'</div><div class="mm-info"><div class="mm-name">'+esc(m.name)+'</div><div class="mm-meta">'+esc(m.author)+' · '+esc(m.version)+' · '+size+(m.files?' · '+m.files+' files':'')+'<br>'+esc(m.description)+'</div><div class="mm-tags">'+tags+'</div></div><button class="mm-queue" data-toggle="'+esc(m.id)+'" type="button" aria-pressed="'+(m.enabled===true?'true':'false')+'">'+(m.enabled===true?'Queued':'Queue')+'</button><button class="mm-remove" data-remove="'+esc(m.id)+'" type="button">Remove</button></article>';
       }).join('');
+      $('mm-list').querySelectorAll('[data-toggle]').forEach(function(btn){btn.addEventListener('click',function(){var key=btn.getAttribute('data-toggle');allMods().then(function(items){var item=items.find(function(m){return m.id===key;});if(!item)return;item.enabled=item.enabled!==true;return transaction('readwrite',function(store){store.put(item);});}).then(function(){status('Queue updated. Queued mods will be mounted when the RSDKv3 mod-enabled engine is connected.');render();}).catch(function(e){status(e.message);});});});
       $('mm-list').querySelectorAll('[data-remove]').forEach(function(btn){btn.addEventListener('click',function(){var key=btn.getAttribute('data-remove');if(!confirm('Remove this package from your local mod library?'))return;transaction('readwrite',function(store){store.delete(key);}).then(function(){status('Package removed.');render();}).catch(function(e){status(e.message);});});});
     }).catch(function(e){$('mm-list').innerHTML='<div class="mm-empty">Could not open local mod storage: '+esc(e.message)+'</div>';});
   }
@@ -143,7 +172,7 @@
     var panel=document.querySelector('.control-panel');if(!panel||$('mod-manager-button'))return;
     var btn=document.createElement('button');btn.id='mod-manager-button';btn.className='game-btn';btn.type='button';btn.textContent='Mods';btn.title='Open Mod Library';btn.addEventListener('click',open);panel.appendChild(btn);
   }
-  window.SonicCDModLoader={open:open,close:close,version:'0.2.0',runtimeIntegration:false};
+  window.SonicCDModLoader={open:open,close:close,prepareRuntimeMount:prepareRuntimeMount,version:'0.3.0',runtimeIntegration:false};
   if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',function(){attachButton();buildUI();});
   else{attachButton();buildUI();}
   setTimeout(attachButton,1200);
