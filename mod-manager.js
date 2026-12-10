@@ -39,9 +39,18 @@
   function parseIni(s){
     var out={};String(s||'').split(/\r?\n/).forEach(function(line){var m=line.match(/^\s*([^;#][^=]*)=(.*)$/);if(m)out[m[1].trim().toLowerCase()]=m[2].trim();});return out;
   }
+  function ensureZipReader(){
+    if(window.JSZip)return Promise.resolve();
+    return new Promise(function(resolve,reject){
+      var script=document.createElement('script');
+      script.src='https://cdn.jsdelivr.net/npm/jszip@3.10.1/dist/jszip.min.js';
+      script.onload=function(){window.JSZip?resolve():reject(new Error('ZIP reader failed to initialize.'));};
+      script.onerror=function(){reject(new Error('Could not load the ZIP reader. Check your connection and try again.'));};
+      document.head.appendChild(script);
+    });
+  }
   function readZip(file){
-    if(!window.JSZip)return Promise.reject(new Error('ZIP reader could not load. Check your connection and try again.'));
-    return JSZip.loadAsync(file).then(function(zip){
+    return ensureZipReader().then(function(){return JSZip.loadAsync(file);}).then(function(zip){
       var paths=Object.keys(zip.files).filter(function(p){return !zip.files[p].dir;});
       var manifestPath=paths.find(function(p){return /(^|\/)(mod\.json|manifest\.json)$/i.test(p);});
       var iniPath=paths.find(function(p){return /(^|\/)mod\.ini$/i.test(p);});
