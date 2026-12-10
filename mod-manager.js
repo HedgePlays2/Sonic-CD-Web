@@ -49,37 +49,42 @@
       document.head.appendChild(script);
     });
   }
-  function readZip(file){
+  function readModZip(file){
     return ensureZipReader().then(function(){return JSZip.loadAsync(file);}).then(function(zip){
       var paths=Object.keys(zip.files).filter(function(p){return !zip.files[p].dir;});
-      var manifestPath=paths.find(function(p){return /(^|\/)(mod\.json|manifest\.json)$/i.test(p);});
       var iniPath=paths.find(function(p){return /(^|\/)mod\.ini$/i.test(p);});
-      var metaPromise=manifestPath?zip.file(manifestPath).async('string').then(function(s){try{return JSON.parse(s);}catch(e){return {};}}):Promise.resolve({});
-      var iniPromise=iniPath?zip.file(iniPath).async('string').then(parseIni):Promise.resolve({});
-      return Promise.all([metaPromise,iniPromise]).then(function(values){
-        var m=values[0]||{},ini=values[1]||{};
-        var rawCats=m.categories||m.features||ini.categories||'';
-        var cats=Array.isArray(rawCats)?rawCats: String(rawCats).split(/[,;|]/).map(function(x){return x.trim();}).filter(Boolean);
-        if(!cats.length)cats=inferCategories(paths);
-        return {paths:paths,name:m.name||m.title||ini.name||ini.title||file.name.replace(/\.zip$/i,''),author:m.author||ini.author||'Unknown',version:m.version||ini.version||'Unspecified',description:m.description||ini.description||'Imported ZIP package.',categories:cats,format:'ZIP',files:paths.length,hasModInfo:!!(manifestPath||iniPath)};
+      if(!iniPath)throw new Error('This ZIP is not an RSDKv5 mod: it must contain a mod.ini file.');
+      return zip.file(iniPath).async('string').then(function(raw){
+        var ini=parseIni(raw),base=iniPath.slice(0,iniPath.lastIndexOf('/')+1);
+        var modPaths=paths.filter(function(p){return p.indexOf(base)===0;}).map(function(p){return p.slice(base.length);});
+        if(!modPaths.some(function(p){return /^Data\//i.test(p)||p.indexOf('/')!==-1;}))
+          throw new Error('The mod package has no Data folder or nested mod assets.');
+        return {name:ini.name||file.name.replace(/\.zip$/i,''),author:ini.author||'Unknown',version:ini.version||'Unspecified',description:ini.description||'RSDKv5 mod package.',categories:inferCategories(modPaths),format:'RSDKv5 Mod',files:modPaths.length,hasModInfo:true,modFolder:base||'(ZIP root)',targetVersion:ini.targetversion||'5',logicFile:ini.logicfile||''};
       });
     });
   }
-  function inspectRSDK(file){
-    return file.slice(0,4).arrayBuffer().then(function(buf){
-      var magic=String.fromCharCode.apply(null,new Uint8Array(buf));
-      if(magic!=='RSDK')throw new Error('This file does not have the expected RSDK archive header.');
-      return {name:file.name.replace(/\.rsdk$/i,''),author:'Unknown',version:'RSDKv5 archive',description:'Native RSDK archive. Stored without modifying the original bytes.',categories:['Sprites','Music','Characters','Levels'],format:'RSDK',files:null,hasModInfo:false};
+  function readModFolder(fileList){
+    return ensureZipReader().then(function(){
+      var zip=new JSZip(),files=Array.prototype.slice.call(fileList||[]);
+      if(!files.length)throw new Error('No files were selected.');
+      files.forEach(function(file){zip.file(file.webkitRelativePath||file.name,file);});
+      return zip.generateAsync({type:'blob',compression:'DEFLATE',compressionOptions:{level:4}}).then(function(blob){
+        var folder=(files[0].webkitRelativePath||files[0].name).split('/')[0];
+        var named=new File([blob],folder+'.zip',{type:'application/zip'});
+        return readModZip(named).then(function(info){info.format='RSDKv5 Folder';return {file:named,info:info};});
+      });
     });
   }
   function buildUI(){
     if($('mod-manager'))return;
     var host=document.createElement('section');host.id='mod-manager';host.setAttribute('role','dialog');host.setAttribute('aria-modal','true');host.setAttribute('aria-labelledby','mm-title');
-    host.innerHTML='<div class="mm-window"><div class="mm-head"><div><div class="mm-kicker">Sonic CD Web</div><h2 id="mm-title">Mod Library</h2></div><button class="mm-close" id="mm-close" type="button">Close ✕</button></div><div class="mm-body"><div class="mm-warning"><b>Mod runtime status:</b> This build can import, inspect, store, export, and remove mod packages. The current remote game engine does not expose a mod-loading API, so imported mods are <b>not yet applied inside gameplay</b>. No uploaded scripts are executed.</div><div class="mm-actions"><button class="mm-primary" id="mm-import" type="button">＋ Import mod</button><input id="mm-file" type="file" accept=".zip,.rsdk,application/zip,application/octet-stream" hidden><button class="mm-secondary" id="mm-export-all" type="button">Export library list</button><span class="mm-count" id="mm-count">0 packages</span></div><div class="mm-progress" id="mm-progress"><i id="mm-progress-bar"></i></div><div class="mm-status" id="mm-status" aria-live="polite"></div><div class="mm-list" id="mm-list"><div class="mm-empty">Your mod library is empty. Import an .rsdk archive or a ZIP package to get started.</div></div><div class="mm-foot">Supported package types: native <b>.rsdk</b> archives and <b>.zip</b> packages. ZIP packages may include <code>mod.json</code> or <code>mod.ini</code> metadata. Files stay in this browser on this device. Large packages use your browser storage quota.</div></div></div>';
+    host.innerHTML='<div class="mm-window"><div class="mm-head"><div><div class="mm-kicker">Sonic CD Web</div><h2 id="mm-title">Mod Library</h2></div><button class="mm-close" id="mm-close" type="button">Close ✕</button></div><div class="mm-body"><div class="mm-warning"><b>Mod runtime status:</b> This build can import, inspect, store, export, and remove mod packages. The current remote game engine does not expose a mod-loading API, so imported mods are <b>not yet applied inside gameplay</b>. No uploaded scripts are executed.</div><div class="mm-actions"><button class="mm-primary" id="mm-import" type="button">＋ Import ZIP</button><button class="mm-secondary" id="mm-import-folder" type="button">Import mod folder</button><input id="mm-file" type="file" accept=".zip,application/zip" hidden><input id="mm-folder" type="file" webkitdirectory directory multiple hidden><button class="mm-secondary" id="mm-export-all" type="button">Export library list</button><span class="mm-count" id="mm-count">0 packages</span></div><div class="mm-progress" id="mm-progress"><i id="mm-progress-bar"></i></div><div class="mm-status" id="mm-status" aria-live="polite"></div><div class="mm-list" id="mm-list"><div class="mm-empty">Your mod library is empty. Import an RSDKv5 mod folder or a ZIP containing mod.ini to get started.</div></div><div class="mm-foot">Supported format: RSDKv5 mod folders or ZIPs containing <code>mod.ini</code> and mod assets. A <code>Data.rsdk</code> game archive is not itself a mod. Files stay in this browser on this device. Gameplay activation requires a mod-enabled engine.</div></div></div>';
     document.body.appendChild(host);
     $('mm-close').addEventListener('click',close);
     host.addEventListener('click',function(e){if(e.target===host)close();});
     $('mm-import').addEventListener('click',function(){$('mm-file').click();});
+    $('mm-import-folder').addEventListener('click',function(){$('mm-folder').click();});
+    $('mm-folder').addEventListener('change',function(){var files=this.files;this.value='';if(files&&files.length)importFolder(files);});
     $('mm-file').addEventListener('change',function(){var f=this.files&&this.files[0];this.value='';if(f)importFile(f);});
     $('mm-export-all').addEventListener('click',exportList);
     document.addEventListener('keydown',function(e){if(e.key==='Escape'&&host.classList.contains('open'))close();});
@@ -91,10 +96,10 @@
   function progress(on,p){var box=$('mm-progress'),bar=$('mm-progress-bar');if(!box)return;box.style.display=on?'block':'none';bar.style.width=(p||0)+'%';}
   function importFile(file){
     var ext=file.name.split('.').pop().toLowerCase();
-    if(ext!=='zip'&&ext!=='rsdk'){status('Choose a .zip or .rsdk file.');return;}
+    if(ext!=='zip'){status('Choose a ZIP containing mod.ini, or import the extracted mod folder.');return;}
     if(file.size>300*1024*1024){status('That file is over the 300 MB import limit.');return;}
     status('Checking '+file.name+'…');progress(true,15);
-    var inspect=ext==='zip'?readZip(file):inspectRSDK(file);
+    var inspect=readModZip(file);
     inspect.then(function(info){
       progress(true,75);
       var record=Object.assign({id:id(),fileName:file.name,size:file.size,addedAt:new Date().toISOString(),blob:file},info);
@@ -102,6 +107,17 @@
         progress(false,0);status('Added '+info.name+' to your local library.');render();
       });
     }).catch(function(err){progress(false,0);status(err&&err.message?err.message:'Could not import this package.');});
+  }
+  function importFolder(files){
+    status('Packing and checking RSDKv5 mod folder…');progress(true,10);
+    readModFolder(files).then(function(result){
+      progress(true,75);
+      var file=result.file,info=result.info;
+      var record=Object.assign({id:id(),fileName:file.name,size:file.size,addedAt:new Date().toISOString(),blob:file},info);
+      return transaction('readwrite',function(store){store.put(record);}).then(function(){
+        progress(false,0);status('Imported '+info.name+' as an RSDKv5 mod package.');render();
+      });
+    }).catch(function(err){progress(false,0);status(err&&err.message?err.message:'Could not import this mod folder.');});
   }
   function render(){
     if(!$('mm-list'))return;
@@ -128,7 +144,7 @@
     var panel=document.querySelector('.control-panel');if(!panel||$('mod-manager-button'))return;
     var btn=document.createElement('button');btn.id='mod-manager-button';btn.className='game-btn';btn.type='button';btn.textContent='Mods';btn.title='Open Mod Library';btn.addEventListener('click',open);panel.appendChild(btn);
   }
-  window.SonicCDModLoader={open:open,close:close,version:'0.1.0',runtimeIntegration:false};
+  window.SonicCDModLoader={open:open,close:close,version:'0.2.0',runtimeIntegration:false};
   if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',function(){attachButton();buildUI();});
   else{attachButton();buildUI();}
   setTimeout(attachButton,1200);
