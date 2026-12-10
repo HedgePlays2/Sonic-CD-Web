@@ -33,9 +33,9 @@ The original web port was made by **Crush Arcade**. This repository hosts the we
 
 Use the **Mods** button in the game controls to open the local mod library.
 
-- Import native `.rsdk` archives or `.zip` mod packages.
-- ZIP packages can include a `mod.json` or `mod.ini` file for their name, author, version, description, and categories.
+- Import an extracted RSDKv5 mod folder directly, or import a ZIP containing its `mod.ini` and mod files.
+- The importer reads standard RSDKv5 metadata such as name, author, version, description, target version, and logic file.
 - Imported packages are stored in this browser using IndexedDB. Removing browser site data may remove the local library.
 - The library can export a JSON inventory of its packages.
 
-**Important:** this web port currently loads its Emscripten game engine and `Data.rsdk` from an external build that does not expose a mod-loading API. The library can store and inspect packages, but it does not yet apply mods in gameplay. Actual in-game mod activation requires a mod-aware engine build and integration with its RSDK filesystem/archive loader. Uploaded scripts are never executed by the library.
+**Important:** the current game still uses an external Emscripten engine build that does not expose the RSDKv5 ModAPI. The library now accepts the actual RSDKv5 mod-folder format, but imported mods are not yet activated in gameplay. In-game activation requires replacing or rebuilding the engine with the mod-loader-enabled RSDKv5U WebAssembly port and connecting its virtual filesystem to this library. Uploaded scripts are never executed by the library.
