@@ -151,7 +151,7 @@
     readModFolder(files).then(function(result){
       progress(true,75);
       var file=result.file,info=result.info;
-      var record=Object.assign({id:id(),fileName:file.name,size:file.size,addedAt:new Date().toISOString(),blob:file},info);
+      var record=Object.assign({id:id(),fileName:file.name,size:file.size,addedAt:new Date().toISOString(),blob:file,enabled:false},info);
       return transaction('readwrite',function(store){store.put(record);}).then(function(){
         progress(false,0);status('Imported '+info.name+' as an RSDKv3 mod package.');render();
       });
