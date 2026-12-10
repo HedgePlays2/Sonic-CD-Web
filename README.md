@@ -35,7 +35,7 @@ Use the **Mods** button in the game controls to open the local mod library.
 
 - Import an extracted RSDKv3 mod folder directly, or import a ZIP containing `mod.ini` plus its `Data/` and/or `Videos/` files.
 - The importer reads the RSDKv3 metadata fields: `Name`, `Description`, `Author`, `Version`, and flags such as `TxtScripts`.
-- Imported packages are stored in this browser using IndexedDB. Removing browser site data may remove the local library.
+- Imported packages are stored in this browser using IndexedDB. Use **Queue** on a package to include it in the next RSDKv3 engine mount. Removing browser site data may remove the local library.
 - The library can export a JSON inventory of its packages.
 
-**Important:** the current game still uses its existing external Emscripten engine build. The RSDKv3 decompilation has a built-in mod loader, but that does not mean this web build includes it. Imported mods are not yet activated in gameplay; the web engine must be built from a compatible RSDKv3 mod-loader-enabled source and connected to the local mod library.
+**Important:** queued mods are prepared for mounting, but gameplay activation is not live yet. The current game still uses its existing external Emscripten build. A promising replacement is the open-source [RSDKv3 WebAssembly engine](https://github.com/wasm-gaming/rsdkv3-wasm), which is built from the RSDKv3 decompilation and accepts `Data.rsdk` at runtime. Its SDK currently does not expose a mod-files payload, so the remaining integration is to mount the queued files into the engine's virtual filesystem before `callMain()` and verify real mods in-game. The game data itself remains externally hosted; this project does not redistribute it.
