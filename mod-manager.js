@@ -102,6 +102,17 @@
       });
     });
   }
+  // Mount the prepared package files into an Emscripten RSDKv3 filesystem before callMain().
+  function mountIntoFS(Module,gameDir){
+    if(!Module||!Module.FS||typeof Module.FS.writeFile!=='function')return Promise.reject(new Error('The RSDKv3 engine filesystem is not ready.'));
+    return prepareRuntimeMount().then(function(payload){
+      var FS=Module.FS,root=String(gameDir||((typeof FS.cwd==='function'&&FS.cwd())||'/'));
+      while(root.length>1&&root.charAt(root.length-1)==='/')root=root.slice(0,-1);
+      function mkdirp(path){var current='';path.split('/').filter(Boolean).forEach(function(part){current+='/'+part;try{FS.mkdir(current);}catch(e){}});}
+      payload.files.forEach(function(file){var full=root+'/'+file.path,dir=full.slice(0,full.lastIndexOf('/'));mkdirp(dir);FS.writeFile(full,file.bytes);});
+      return {enabledCount:payload.enabledCount,fileCount:payload.files.length,modconfig:payload.modconfig};
+    });
+  }
   function buildUI(){
     if($('mod-manager'))return;
     var host=document.createElement('section');host.id='mod-manager';host.setAttribute('role','dialog');host.setAttribute('aria-modal','true');host.setAttribute('aria-labelledby','mm-title');
@@ -172,7 +183,7 @@
     var panel=document.querySelector('.control-panel');if(!panel||$('mod-manager-button'))return;
     var btn=document.createElement('button');btn.id='mod-manager-button';btn.className='game-btn';btn.type='button';btn.textContent='Mods';btn.title='Open Mod Library';btn.addEventListener('click',open);panel.appendChild(btn);
   }
-  window.SonicCDModLoader={open:open,close:close,prepareRuntimeMount:prepareRuntimeMount,version:'0.3.0',runtimeIntegration:false};
+  window.SonicCDModLoader={open:open,close:close,prepareRuntimeMount:prepareRuntimeMount,mountIntoFS:mountIntoFS,version:'0.4.0',runtimeIntegration:false};
   if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',function(){attachButton();buildUI();});
   else{attachButton();buildUI();}
   setTimeout(attachButton,1200);
