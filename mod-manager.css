@@ -29,3 +29,6 @@
 #mod-manager .mm-progress{height:4px;background:#243329;border-radius:10px;overflow:hidden;margin-top:10px;display:none}
 #mod-manager .mm-progress>i{display:block;height:100%;width:0;background:#28c76f}
 @media(max-width:560px){#mod-manager{padding:8px}#mod-manager .mm-head,#mod-manager .mm-body{padding:16px}#mod-manager h2{font-size:21px}#mod-manager .mm-card{align-items:flex-start}#mod-manager .mm-count{width:100%;margin-left:0}}
+
+#mod-manager .mm-queue{background:#173624;color:#a5f3c1;border:1px solid #347a4c;border-radius:8px;padding:8px 10px;cursor:pointer;font-weight:800;white-space:nowrap}
+#mod-manager .mm-queue[aria-pressed="true"]{background:#20b765;color:#04140b;border-color:#20b765}
