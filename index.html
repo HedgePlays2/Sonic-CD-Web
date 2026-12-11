@@ -740,6 +740,12 @@
     })();
     </script>
 
+    <script>
+        // Emscripten reads the global Module configuration when the engine script starts.
+        // Create preRun before mod-manager.js installs its filesystem mount callback.
+        window.Module = window.Module || {};
+        window.Module.preRun = window.Module.preRun || [];
+    </script>
     <script src="./mod-manager.js"></script>
 
     <script async type="text/javascript" src="https://cdn.jsdelivr.net/gh/UGBONTOP/ugs-soniccd@main/js1/index.js"></script>
