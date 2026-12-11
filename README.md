@@ -35,7 +35,7 @@ Use the **Mods** button in the game controls to open the local mod library.
 
 - Import an extracted RSDKv3 mod folder directly, or import a ZIP containing `mod.ini` plus its `Data/` and/or `Videos/` files.
 - The importer reads the RSDKv3 metadata fields: `Name`, `Description`, `Author`, `Version`, and flags such as `TxtScripts`.
-- Imported packages are stored in this browser using IndexedDB. Use **Queue** on a package to include it in the next RSDKv3 engine mount. Removing browser site data may remove the local library.
-- The library can export a JSON inventory of its packages.
+- Imported packages are stored in this browser using IndexedDB. Use **Queue** to mount a package into the engine's virtual `mods/` folder during Emscripten startup. Removing browser site data may remove the local library.
+- The mount hook creates each mod folder and `mods/modconfig.ini` before the game starts. The library can also export a JSON inventory of its packages.
 
-**Important:** queued mods are prepared for mounting, but gameplay activation is not live yet. The current game still uses its existing external Emscripten build. A promising replacement is the open-source [RSDKv3 WebAssembly engine](https://github.com/wasm-gaming/rsdkv3-wasm), which is built from the RSDKv3 decompilation and accepts `Data.rsdk` at runtime. Its SDK currently does not expose a mod-files payload, so the remaining integration is to mount the queued files into the engine's virtual filesystem before `callMain()` and verify real mods in-game. The game data itself remains externally hosted; this project does not redistribute it.
+**Compatibility note:** files are now mounted into the virtual filesystem, but actual gameplay changes still depend on the current external engine binary having RSDKv3's native mod loader enabled. Test with a simple asset-replacement mod first; a successful mount message alone does not prove the engine loaded the replacement. The game data itself remains externally hosted; this project does not redistribute it.
