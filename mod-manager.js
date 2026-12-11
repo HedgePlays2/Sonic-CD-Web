@@ -47,7 +47,7 @@
           });},Promise.resolve());
         });
       });},Promise.resolve()).then(function(){
-        var config='[mods]\\n'+folders.map(function(folder){return folder+'=true';}).join('\\n')+'\\n';
+        var config='[mods]\n'+folders.map(function(folder){return folder+'=true';}).join('\n')+'\n';
         files.push({path:'mods/modconfig.ini',bytes:new TextEncoder().encode(config)});
         return {files:files,modconfig:config,enabledCount:mods.length};
       });
@@ -113,10 +113,42 @@
       return {enabledCount:payload.enabledCount,fileCount:payload.files.length,modconfig:payload.modconfig};
     });
   }
+  // Mount queued files during Emscripten preRun, after its virtual filesystem exists and before main().
+  function installPreRunMount(){
+    var Module=window.Module;
+    if(!Module||!Array.isArray(Module.preRun)||Module.__sonicCDModMountHook)return false;
+    Module.__sonicCDModMountHook=true;
+    Module.preRun.push(function(){
+      var dependency='sonic-cd-mod-mount';
+      if(typeof Module.addRunDependency!=='function'||typeof Module.removeRunDependency!=='function'){
+        console.warn('[mods] Emscripten dependency API is unavailable; mods were not mounted.');
+        return;
+      }
+      Module.addRunDependency(dependency);
+      prepareRuntimeMount().then(function(payload){
+        if(typeof Module.FS_createPath!=='function'||typeof Module.FS_createDataFile!=='function'){
+          throw new Error('This engine does not expose the filesystem helpers required for mod mounting.');
+        }
+        payload.files.forEach(function(file){
+          var parts=file.path.split('/').filter(Boolean);
+          var name=parts.pop();
+          var directory=parts.join('/');
+          Module.FS_createPath('/',directory,true,true);
+          Module.FS_createDataFile('/'+directory,name,file.bytes,true,true,true);
+        });
+        console.log('[mods] Mounted '+payload.enabledCount+' queued mod(s), '+payload.files.length+' file(s) into the game filesystem.');
+      }).catch(function(error){
+        console.error('[mods] Could not mount queued mods:',error);
+      }).then(function(){
+        Module.removeRunDependency(dependency);
+      });
+    });
+    return true;
+  }
   function buildUI(){
     if($('mod-manager'))return;
     var host=document.createElement('section');host.id='mod-manager';host.setAttribute('role','dialog');host.setAttribute('aria-modal','true');host.setAttribute('aria-labelledby','mm-title');
-    host.innerHTML='<div class="mm-window"><div class="mm-head"><div><div class="mm-kicker">Sonic CD Web</div><h2 id="mm-title">Mod Library</h2></div><button class="mm-close" id="mm-close" type="button">Close ✕</button></div><div class="mm-body"><div class="mm-warning"><b>Mod runtime status:</b> The current game engine still cannot load mods. Queue packages here for the RSDKv3 WebAssembly engine integration; queued files will be mounted into its <code>mods/</code> folder when that engine is connected. Nothing is applied to gameplay yet, and uploaded scripts are never executed by this library.</div><div class="mm-actions"><button class="mm-primary" id="mm-import" type="button">＋ Import ZIP</button><button class="mm-secondary" id="mm-import-folder" type="button">Import mod folder</button><input id="mm-file" type="file" accept=".zip,application/zip" hidden><input id="mm-folder" type="file" webkitdirectory directory multiple hidden><button class="mm-secondary" id="mm-export-all" type="button">Export library list</button><span class="mm-count" id="mm-count">0 packages</span></div><div class="mm-progress" id="mm-progress"><i id="mm-progress-bar"></i></div><div class="mm-status" id="mm-status" aria-live="polite"></div><div class="mm-list" id="mm-list"><div class="mm-empty">Your mod library is empty. Import an RSDKv3 mod folder or a ZIP containing mod.ini to get started.</div></div><div class="mm-foot">Supported format: RSDKv3 mod folders or ZIPs containing <code>mod.ini</code> and mod assets. A <code>Data.rsdk</code> game archive is not itself a mod. Files stay in this browser on this device. Gameplay activation requires a mod-enabled engine.</div></div></div>';
+    host.innerHTML='<div class="mm-window"><div class="mm-head"><div><div class="mm-kicker">Sonic CD Web</div><h2 id="mm-title">Mod Library</h2></div><button class="mm-close" id="mm-close" type="button">Close ✕</button></div><div class="mm-body"><div class="mm-warning"><b>Mod runtime status:</b> Queued packages are copied into the game virtual <code>mods/</code> folder before startup. Actual replacements require this engine build to include the RSDKv3 native mod loader. This library does not execute uploaded files as browser JavaScript.</div><div class="mm-actions"><button class="mm-primary" id="mm-import" type="button">＋ Import ZIP</button><button class="mm-secondary" id="mm-import-folder" type="button">Import mod folder</button><input id="mm-file" type="file" accept=".zip,application/zip" hidden><input id="mm-folder" type="file" webkitdirectory directory multiple hidden><button class="mm-secondary" id="mm-export-all" type="button">Export library list</button><span class="mm-count" id="mm-count">0 packages</span></div><div class="mm-progress" id="mm-progress"><i id="mm-progress-bar"></i></div><div class="mm-status" id="mm-status" aria-live="polite"></div><div class="mm-list" id="mm-list"><div class="mm-empty">Your mod library is empty. Import an RSDKv3 mod folder or a ZIP containing mod.ini to get started.</div></div><div class="mm-foot">Supported format: RSDKv3 mod folders or ZIPs containing <code>mod.ini</code> and mod assets. A <code>Data.rsdk</code> game archive is not itself a mod. Files stay in this browser on this device. Gameplay activation requires a mod-enabled engine.</div></div></div>';
     document.body.appendChild(host);
     $('mm-close').addEventListener('click',close);
     host.addEventListener('click',function(e){if(e.target===host)close();});
@@ -168,7 +200,7 @@
         var size=m.size<1048576?(m.size/1024).toFixed(0)+' KB':(m.size/1048576).toFixed(1)+' MB';
         return '<article class="mm-card"><div class="mm-fileicon">'+esc(m.format)+'</div><div class="mm-info"><div class="mm-name">'+esc(m.name)+'</div><div class="mm-meta">'+esc(m.author)+' · '+esc(m.version)+' · '+size+(m.files?' · '+m.files+' files':'')+'<br>'+esc(m.description)+'</div><div class="mm-tags">'+tags+'</div></div><button class="mm-queue" data-toggle="'+esc(m.id)+'" type="button" aria-pressed="'+(m.enabled===true?'true':'false')+'">'+(m.enabled===true?'Queued':'Queue')+'</button><button class="mm-remove" data-remove="'+esc(m.id)+'" type="button">Remove</button></article>';
       }).join('');
-      $('mm-list').querySelectorAll('[data-toggle]').forEach(function(btn){btn.addEventListener('click',function(){var key=btn.getAttribute('data-toggle');allMods().then(function(items){var item=items.find(function(m){return m.id===key;});if(!item)return;item.enabled=item.enabled!==true;return transaction('readwrite',function(store){store.put(item);});}).then(function(){status('Queue updated. Queued mods will be mounted when the RSDKv3 mod-enabled engine is connected.');render();}).catch(function(e){status(e.message);});});});
+      $('mm-list').querySelectorAll('[data-toggle]').forEach(function(btn){btn.addEventListener('click',function(){var key=btn.getAttribute('data-toggle');allMods().then(function(items){var item=items.find(function(m){return m.id===key;});if(!item)return;item.enabled=item.enabled!==true;return transaction('readwrite',function(store){store.put(item);});}).then(function(){status('Queue updated. This mod will be mounted on the next game launch.');render();}).catch(function(e){status(e.message);});});});
       $('mm-list').querySelectorAll('[data-remove]').forEach(function(btn){btn.addEventListener('click',function(){var key=btn.getAttribute('data-remove');if(!confirm('Remove this package from your local mod library?'))return;transaction('readwrite',function(store){store.delete(key);}).then(function(){status('Package removed.');render();}).catch(function(e){status(e.message);});});});
     }).catch(function(e){$('mm-list').innerHTML='<div class="mm-empty">Could not open local mod storage: '+esc(e.message)+'</div>';});
   }
@@ -183,7 +215,8 @@
     var panel=document.querySelector('.control-panel');if(!panel||$('mod-manager-button'))return;
     var btn=document.createElement('button');btn.id='mod-manager-button';btn.className='game-btn';btn.type='button';btn.textContent='Mods';btn.title='Open Mod Library';btn.addEventListener('click',open);panel.appendChild(btn);
   }
-  window.SonicCDModLoader={open:open,close:close,prepareRuntimeMount:prepareRuntimeMount,mountIntoFS:mountIntoFS,version:'0.4.0',runtimeIntegration:false};
+  var mountHookInstalled=installPreRunMount();
+  window.SonicCDModLoader={open:open,close:close,prepareRuntimeMount:prepareRuntimeMount,mountIntoFS:mountIntoFS,installPreRunMount:installPreRunMount,version:'0.5.0',runtimeIntegration:mountHookInstalled};
   if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',function(){attachButton();buildUI();});
   else{attachButton();buildUI();}
   setTimeout(attachButton,1200);
