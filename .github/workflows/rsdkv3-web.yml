@@ -44,10 +44,10 @@ jobs:
           echo "0e982409a9c3fc82ee06e08205b1355e5c6aa4c36bca58146ef399621b0ce5ab  /tmp/libvorbis.tar.gz" | sha256sum -c -
           tar -xzf /tmp/libvorbis.tar.gz -C /tmp
           mv /tmp/libvorbis-1.3.7 upstream/dependencies/all/libvorbis
-          curl -fsSL https://downloads.xiph.org/releases/theora/libtheora-1.2.0.tar.gz -o /tmp/libtheora.tar.gz
-          echo "279327339903b544c28a92aeada7d0dcfd0397b59c2f368cc698ac56f515906e  /tmp/libtheora.tar.gz" | sha256sum -c -
-          tar -xzf /tmp/libtheora.tar.gz -C /tmp
-          mv /tmp/libtheora-1.2.0 upstream/dependencies/all/libtheora
+          git clone https://github.com/xiph/theora.git /tmp/libtheora
+          git -C /tmp/libtheora checkout --detach 7ffd8b2ecfc2d93ae5e16028e7528e609266bfbf
+          test -f /tmp/libtheora/lib/cpu.c
+          mv /tmp/libtheora upstream/dependencies/all/libtheora
       - name: Configure browser build
         run: |
           emcmake cmake -S upstream -B build \
