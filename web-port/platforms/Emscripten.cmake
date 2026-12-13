@@ -4,7 +4,11 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(COMPILE_OGG TRUE)
 set(COMPILE_VORBIS TRUE)
 set(COMPILE_THEORA TRUE)
-target_compile_options(RetroEngine PRIVATE -O2 -fexceptions)
+target_compile_options(RetroEngine PRIVATE
+  -O2
+  -fexceptions
+  "-sUSE_SDL=2"
+)
 target_link_options(RetroEngine PRIVATE
   -O2
   -fexceptions
