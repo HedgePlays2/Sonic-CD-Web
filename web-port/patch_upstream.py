@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
 from pathlib import Path
+import shutil
 
-root = Path("RSDKv3")
-header = root / "RetroEngine.hpp"
-engine = root / "RetroEngine.cpp"
+root = Path("upstream")
+header = root / "RSDKv3" / "RetroEngine.hpp"
+engine = root / "RSDKv3" / "RetroEngine.cpp"
 
 h = header.read_text()
 if "RETRO_WEB (10)" not in h:
@@ -38,14 +39,15 @@ if end < 0:
 old = cpp[start:end]
 loop_start = old.find("    while (running) {")
 cleanup_start = old.find("\n    ReleaseAudioDevice();")
-if loop_start < 0 or cleanup_start < 0:
+function_close = old.rfind("\n}")
+if loop_start < 0 or cleanup_start < 0 or function_close < cleanup_start:
     raise SystemExit("Could not identify engine loop and cleanup")
 body_start = loop_start + len("    while (running) {")
 loop_close = old.rfind("\n    }", body_start, cleanup_start)
 if loop_close < 0:
     raise SystemExit("Could not identify end of engine frame loop")
 frame_body = old[body_start:loop_close]
-cleanup_body = old[cleanup_start:]
+cleanup_body = old[cleanup_start:function_close]
 timing = """
 #if !RETRO_USE_ORIGINAL_CODE
         if (!vsync) {
@@ -94,4 +96,10 @@ void RetroEngine::Run()
 '''
 cpp = cpp[:start] + replacement + cpp[end:]
 engine.write_text(cpp)
-print("Applied Emscripten platform and non-blocking frame-loop patch.")
+
+# CMakeLists.txt resolves platforms/<PLATFORM>.cmake relative to upstream.
+platform_src = Path("web-port/platforms/Emscripten.cmake")
+platform_dst = root / "platforms" / "Emscripten.cmake"
+platform_dst.parent.mkdir(parents=True, exist_ok=True)
+shutil.copyfile(platform_src, platform_dst)
+print("Applied Emscripten platform, browser frame loop, and CMake platform file.")
