@@ -76,6 +76,19 @@ void RetroEngine::RunFrame()
 {
     if (!running)
         return;
+#ifndef __EMSCRIPTEN__
+    static unsigned long long targetFreq = SDL_GetPerformanceFrequency() / Engine.refreshRate;
+    static unsigned long long curTicks = 0;
+    static unsigned long long prevTicks = 0;
+#if !RETRO_USE_ORIGINAL_CODE
+    if (!vsync) {
+        curTicks = SDL_GetPerformanceCounter();
+        if (curTicks < prevTicks + targetFreq)
+            return;
+        prevTicks = curTicks;
+    }
+#endif
+#endif
 ''' + frame_body + r'''
 }
 
