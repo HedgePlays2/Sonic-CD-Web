@@ -1,0 +1,54 @@
+name: RSDKv3 WebAssembly spike
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - rsdkv3-web-port-spike
+    paths:
+      - ".github/workflows/rsdkv3-web.yml"
+      - "web-port/**"
+      - "docs/WEB_PORT_SPIKE.md"
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out this project
+        uses: actions/checkout@v4
+      - name: Check out upstream RSDKv3 source
+        uses: actions/checkout@v4
+        with:
+          repository: RSDKModding/RSDKv3-Decompilation
+          ref: master
+          path: upstream
+          submodules: recursive
+      - name: Set up Emscripten
+        uses: mymindstorm/setup-emsdk@v14
+        with:
+          version: 3.1.64
+          actions-cache-folder: emsdk-cache
+      - name: Apply browser compatibility patch
+        run: python3 web-port/patch_upstream.py
+      - name: Configure browser build
+        run: |
+          emcmake cmake -S upstream -B build \
+            -DPLATFORM=Emscripten \
+            -DRETRO_MOD_LOADER=ON \
+            -DRETRO_USE_HW_RENDER=OFF \
+            -DRETRO_SDL_VERSION=2 \
+            -DCMAKE_BUILD_TYPE=Release
+      - name: Compile browser build
+        run: cmake --build build --parallel 2
+      - name: Upload test build (not deployed to GitHub Pages)
+        uses: actions/upload-artifact@v4
+        with:
+          name: rsdkv3-web-test-build
+          path: |
+            build/sonic-cd.html
+            build/sonic-cd.js
+            build/sonic-cd.wasm
+          if-no-files-found: error
