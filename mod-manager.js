@@ -1,6 +1,14 @@
-/* Sonic CD Web - large-archive-aware local mod library.
- * The current remote game build does not expose the RSDKv3 native mod loader.
- * This manager stores and inspects packages; it does not claim to activate them.
+/* Sonic CD Web - local mod library with runtime mounting (v0.7.0).
+ *
+ * What this does:
+ *  1. Imports RSDKv3 mods (ZIP or extracted folder), validates mod.ini, stores them in IndexedDB.
+ *  2. Lets you Enable / Disable each mod.
+ *  3. Every time the game starts, a Module.preRun hook (with a run dependency, so the engine
+ *     waits for it) copies each ENABLED mod into the engine's virtual filesystem:
+ *         /mods/<ModFolder>/...        (the mod's files, incl. mod.ini, Data/, Videos/)
+ *         /mods/modconfig.ini          ([Mods] section, "<ModFolder>=y" per enabled mod)
+ *  4. A filesystem probe records whether the engine ever looks inside mods/. That tells you
+ *     whether the hosted engine build actually contains RSDKv3's mod loader, instead of guessing.
  */
 (function () {
   'use strict';
@@ -11,6 +19,20 @@
   var FOLDER_FILE_LIMIT = 300 * 1024 * 1024;
   var MAX_ENTRIES = 100000;
   var MAX_INI_SIZE = 2 * 1024 * 1024;
+  var MODS_ROOT = '/mods';
+  var RUN_DEP = 'sonic-cd-mods';
+
+  // Shared state for this page load (also exposed for debugging in the console).
+  var probe = {
+    mountRan: false,       // the preRun hook executed
+    running: false,        // the engine finished starting (postRun)
+    startupIds: [],        // mods that were mounted at startup
+    mounted: [],           // [{id, name, folder, files}]
+    errors: [],            // human-readable mount problems
+    touched: []            // mods/ paths the engine tried to open, stat or list
+  };
+
+  /* ---------- IndexedDB ---------- */
 
   function openDB() {
     if (dbPromise) return dbPromise;
@@ -48,6 +70,8 @@
     });
   }
 
+  /* ---------- ZIP helpers ---------- */
+
   function loadZipLibrary() {
     if (window.zip && window.zip.ZipReader && window.zip.ZipWriter) return Promise.resolve(window.zip);
     if (window.__sonicCDZipPromise) return window.__sonicCDZipPromise;
@@ -67,7 +91,7 @@
   function parseIni(raw) {
     var out = {};
     String(raw || '').split(/\r?\n/).forEach(function (line) {
-      var m = line.match(/^\s*([^;#][^=]*)=(.*)$/);
+      var m = line.match(/^\s*([^;#\[][^=]*)=(.*)$/);
       if (m) out[m[1].trim().toLowerCase()] = m[2].trim();
     });
     return out;
@@ -104,7 +128,7 @@
         if (!hasAssets) throw new Error('This mod needs a Data/ or Videos/ folder beside mod.ini.');
         var totalUncompressed = modFiles.reduce(function (sum, e) { return sum + (e.uncompressedSize || 0); }, 0);
         return {
-          name: ini.name || blob.name.replace(/\.zip$/i, '') || 'Unnamed mod',
+          name: ini.name || String(blob.name || '').replace(/\.zip$/i, '') || 'Unnamed mod',
           author: ini.author || 'Unknown',
           version: ini.version || 'Unspecified',
           description: ini.description || 'RSDKv3 mod package.',
@@ -112,6 +136,7 @@
           files: modFiles.length,
           uncompressedSize: totalUncompressed,
           modFolder: base || '(ZIP root)',
+          zipBase: base,                       // exact prefix inside the ZIP ('' = root)
           targetVersion: ini.targetversion || '3',
           txtScripts: String(ini.txtscripts || 'false').toLowerCase() === 'true'
         };
@@ -148,6 +173,126 @@
     return (bytes / 1073741824).toFixed(2) + ' GB';
   }
 
+  /* ---------- Runtime: mount enabled mods into the engine filesystem ---------- */
+
+  function mkdirp(FS, dir) {
+    var cur = '';
+    dir.split('/').filter(Boolean).forEach(function (part) {
+      cur += '/' + part;
+      try { FS.mkdir(cur); } catch (e) { /* already exists */ }
+    });
+  }
+
+  function folderNameFor(mod, used) {
+    var raw = (mod.zipBase && mod.zipBase.replace(/\/$/, '').split('/').pop()) ||
+      (mod.modFolder && mod.modFolder !== '(ZIP root)' && mod.modFolder.replace(/\/$/, '').split('/').pop()) ||
+      mod.name || 'mod';
+    var name = String(raw).replace(/[^A-Za-z0-9._ -]/g, '_').trim() || 'mod';
+    var unique = name, n = 2;
+    while (used[unique.toLowerCase()]) unique = name + '-' + (n++);
+    used[unique.toLowerCase()] = true;
+    return unique;
+  }
+
+  function setLoadingText(text) {
+    try { if (window.Module && typeof window.Module.setStatus === 'function') window.Module.setStatus(text); } catch (e) {}
+  }
+
+  async function mountEnabled(FS) {
+    var mods = (await allMods()).filter(function (m) { return m.enabled; });
+    mods.sort(function (a, b) { return String(a.addedAt).localeCompare(String(b.addedAt)); });
+    mkdirp(FS, MODS_ROOT);
+
+    var lines = ['[Mods]'], used = {};
+    if (mods.length) var zip = await loadZipLibrary();
+
+    for (var i = 0; i < mods.length; i++) {
+      var mod = mods[i];
+      var folder = folderNameFor(mod, used);
+      var base = typeof mod.zipBase === 'string' ? mod.zipBase : (mod.modFolder === '(ZIP root)' ? '' : (mod.modFolder || ''));
+      var reader = null, written = 0;
+      try {
+        setLoadingText('Mounting mod ' + (i + 1) + ' of ' + mods.length + ': ' + mod.name);
+        reader = new zip.ZipReader(new zip.BlobReader(mod.blob));
+        var entries = await reader.getEntries();
+        for (var j = 0; j < entries.length; j++) {
+          var e = entries[j];
+          if (e.directory || e.filename.indexOf(base) !== 0) continue;
+          var rel = e.filename.slice(base.length);
+          if (!safeRelativePath(rel)) continue;
+          var target = MODS_ROOT + '/' + folder + '/' + rel;
+          mkdirp(FS, target.slice(0, target.lastIndexOf('/')));
+          var data = await e.getData(new zip.Uint8ArrayWriter());
+          FS.writeFile(target, data);
+          written++;
+        }
+        if (!written) throw new Error('no files found inside the package');
+        lines.push(folder + '=y');
+        probe.mounted.push({ id: mod.id, name: mod.name, folder: folder, files: written });
+        probe.startupIds.push(mod.id);
+      } catch (err) {
+        probe.errors.push('Could not mount "' + mod.name + '": ' + (err && err.message ? err.message : err));
+      } finally {
+        if (reader) { try { await reader.close(); } catch (_) {} }
+      }
+    }
+
+    FS.writeFile(MODS_ROOT + '/modconfig.ini', lines.join('\n') + '\n');
+  }
+
+  // Wrap a few FS calls so we can tell whether the engine ever looks at mods/.
+  // Installed AFTER mounting so our own writes are not counted.
+  function installProbe(FS) {
+    if (!FS || FS.__sonicModProbe) return;
+    FS.__sonicModProbe = true;
+    var pattern = /(^|\/)mods(\/|$)|modconfig/i;
+    ['open', 'stat', 'readdir'].forEach(function (fn) {
+      var orig = FS[fn];
+      if (typeof orig !== 'function') return;
+      FS[fn] = function (path) {
+        try {
+          var p = typeof path === 'string' ? path : (path && path.path) || '';
+          if (p && pattern.test(p) && probe.touched.indexOf(p) === -1 && probe.touched.length < 50) {
+            probe.touched.push(p);
+            if (window.__sonicCDModUIRefresh) window.__sonicCDModUIRefresh();
+          }
+        } catch (e) {}
+        return orig.apply(this, arguments);
+      };
+    });
+  }
+
+  function installRuntimeHook() {
+    var M = window.Module = window.Module || {};
+    if (typeof M.preRun === 'function') M.preRun = [M.preRun];
+    M.preRun = M.preRun || [];
+    if (typeof M.postRun === 'function') M.postRun = [M.postRun];
+    M.postRun = M.postRun || [];
+
+    M.preRun.push(function () {
+      probe.mountRan = true;
+      var FSobj = (typeof FS !== 'undefined') ? FS : (M.FS || null);
+      if (!FSobj) { probe.errors.push('The engine filesystem was not available, so mods could not be mounted.'); return; }
+      var add = (typeof addRunDependency === 'function') ? addRunDependency : M.addRunDependency;
+      var rem = (typeof removeRunDependency === 'function') ? removeRunDependency : M.removeRunDependency;
+      if (add) add(RUN_DEP);
+      else probe.errors.push('Engine cannot wait for mods to finish mounting; mods may load too late.');
+      mountEnabled(FSobj).catch(function (err) {
+        probe.errors.push('Mod mounting failed: ' + (err && err.message ? err.message : err));
+      }).then(function () {
+        installProbe(FSobj);
+        if (rem) rem(RUN_DEP);
+      });
+    });
+
+    M.postRun.push(function () {
+      probe.running = true;
+      if (window.__sonicCDModUIRefresh) window.__sonicCDModUIRefresh();
+    });
+  }
+
+  /* ---------- UI ---------- */
+
   function buildUI() {
     if ($('mod-manager')) return;
     var host = document.createElement('section');
@@ -157,15 +302,16 @@
     host.setAttribute('aria-labelledby', 'mm-title');
     host.innerHTML =
       '<div class="mm-window"><div class="mm-head"><div><div class="mm-kicker">Sonic CD Web</div><h2 id="mm-title">Mod Library</h2></div><button class="mm-close" id="mm-close" type="button">Close ✕</button></div>' +
-      '<div class="mm-body"><div class="mm-warning"><b>Engine compatibility:</b> Your current game engine is hosted externally and does not expose native RSDKv3 mod loading. This library can inspect and store mods, but cannot activate their gameplay changes yet. Saving a mod here does not mean it is running.</div>' +
-      '<div class="mm-actions"><button class="mm-primary" id="mm-import" type="button">＋ Import ZIP</button><button class="mm-secondary" id="mm-import-folder" type="button">Import mod folder</button><input id="mm-file" type="file" accept=".zip,application/zip" hidden><input id="mm-folder" type="file" webkitdirectory directory multiple hidden><button class="mm-secondary" id="mm-export-all" type="button">Export library list</button><span class="mm-count" id="mm-count">0 packages</span></div>' +
+      '<div class="mm-body"><div class="mm-warning" id="mm-diag" aria-live="polite"></div>' +
+      '<div class="mm-actions"><button class="mm-primary" id="mm-import" type="button">＋ Import ZIP</button><button class="mm-secondary" id="mm-import-folder" type="button">Import mod folder</button><input id="mm-file" type="file" accept=".zip,application/zip" hidden><input id="mm-folder" type="file" webkitdirectory directory multiple hidden><button class="mm-secondary" id="mm-restart" type="button">⟳ Restart game</button><button class="mm-secondary" id="mm-export-all" type="button">Export library list</button><span class="mm-count" id="mm-count">0 packages</span></div>' +
       '<div class="mm-progress" id="mm-progress"><i id="mm-progress-bar"></i></div><div class="mm-status" id="mm-status" aria-live="polite"></div><div class="mm-list" id="mm-list"><div class="mm-empty">Your mod library is empty. Import an RSDKv3 mod ZIP or extracted folder.</div></div>' +
-      '<div class="mm-foot">ZIP imports are inspected without extracting every game asset into memory. Large archives still need enough free browser storage. Data.rsdk is a game archive, not a mod. Mods remain stored on this device.</div></div></div>';
+      '<div class="mm-foot">Enabled mods are copied into the game\'s virtual <code>mods/</code> folder each time the game starts, so changes need a restart. Mods stay stored on this device. Data.rsdk is a game archive, not a mod. Large mods use browser memory while the game runs.</div></div></div>';
     document.body.appendChild(host);
     $('mm-close').addEventListener('click', close);
     host.addEventListener('click', function (e) { if (e.target === host) close(); });
     $('mm-import').addEventListener('click', function () { $('mm-file').click(); });
     $('mm-import-folder').addEventListener('click', function () { $('mm-folder').click(); });
+    $('mm-restart').addEventListener('click', function () { location.reload(); });
     $('mm-folder').addEventListener('change', function () {
       var files = this.files; this.value = '';
       if (files && files.length) importFolder(files);
@@ -178,6 +324,7 @@
     document.addEventListener('keydown', function (e) {
       if (e.key === 'Escape' && host.classList.contains('open')) close();
     });
+    window.__sonicCDModUIRefresh = function () { if ($('mod-manager') && $('mod-manager').classList.contains('open')) render(); };
     render();
   }
 
@@ -206,11 +353,42 @@
     bar.style.width = (percent || 0) + '%';
   }
 
+  function renderDiag(mods) {
+    var el = $('mm-diag');
+    if (!el) return;
+    var enabled = mods.filter(function (m) { return m.enabled; });
+    var enabledIds = enabled.map(function (m) { return m.id; }).sort().join(',');
+    var startupIds = probe.startupIds.slice().sort().join(',');
+    var pending = probe.mountRan && enabledIds !== startupIds;
+    var cls = 'mm-warning', html;
+
+    if (!probe.mountRan) {
+      html = '<b>Mods were not mounted this session.</b> The mod manager loaded after the game engine started. Reload the page and try again.';
+    } else if (probe.errors.length) {
+      html = '<b>Mount problem:</b> ' + probe.errors.map(esc).join('<br>');
+    } else if (probe.touched.length) {
+      cls = 'mm-note';
+      html = '<b>Mod loader detected.</b> The engine opened <code>' + esc(probe.touched[0]) + '</code>, so this build can read the mods folder. ' +
+        probe.mounted.length + ' mod' + (probe.mounted.length === 1 ? '' : 's') + ' mounted this session.';
+    } else if (probe.running) {
+      html = '<b>Mounted, but the engine never looked at the mods folder.</b> ' + probe.mounted.length + ' mod' + (probe.mounted.length === 1 ? ' was' : 's were') +
+        ' copied into <code>mods/</code>, yet this engine build has not tried to read it. It most likely has no RSDKv3 mod loader, so mods will not change gameplay until the hosted engine is swapped for a build that includes one.';
+    } else {
+      cls = 'mm-note';
+      html = 'Waiting for the game engine to start…';
+    }
+    if (pending) html += '<br><b>You changed which mods are enabled.</b> Press <b>Restart game</b> to apply the change.';
+    el.className = cls;
+    el.innerHTML = html;
+    var restart = $('mm-restart');
+    if (restart) restart.className = pending ? 'mm-primary' : 'mm-secondary';
+  }
+
   function saveRecord(file, info) {
     return checkStorageSpace(file.size).then(function () {
       var record = Object.assign({
         id: makeId(), fileName: file.name, size: file.size,
-        addedAt: new Date().toISOString(), blob: file, savedForFuture: false
+        addedAt: new Date().toISOString(), blob: file, enabled: false
       }, info);
       return transaction('readwrite', function (store) { store.put(record); }).then(function () { return record; });
     });
@@ -228,7 +406,7 @@
       return saveRecord(file, info);
     }).then(function (record) {
       progress(false, 0);
-      status('Saved ' + record.name + ' (' + formatSize(record.size) + '). Its assets were not unpacked.');
+      status('Saved ' + record.name + ' (' + formatSize(record.size) + '). Press Enable, then Restart game to play it.');
       render();
     }).catch(function (error) {
       progress(false, 0);
@@ -271,7 +449,7 @@
       });
     }).then(function (record) {
       progress(false, 0);
-      status('Saved folder ' + record.name + '. Gameplay changes are not active in this engine.');
+      status('Saved folder ' + record.name + '. Press Enable, then Restart game to play it.');
       render();
     }).catch(function (error) {
       progress(false, 0);
@@ -282,32 +460,41 @@
   function render() {
     if (!$('mm-list')) return;
     allMods().then(function (mods) {
+      renderDiag(mods);
       $('mm-count').textContent = mods.length + ' package' + (mods.length === 1 ? '' : 's');
       if (!mods.length) {
         $('mm-list').innerHTML = '<div class="mm-empty">Your mod library is empty. Import an RSDKv3 mod ZIP or extracted folder.</div>';
         return;
       }
+      var mountedIds = probe.mounted.map(function (m) { return m.id; });
       mods.sort(function (a, b) { return String(b.addedAt).localeCompare(String(a.addedAt)); });
       $('mm-list').innerHTML = mods.map(function (mod) {
         var size = formatSize(mod.size || 0);
         var expanded = formatSize(mod.uncompressedSize || 0);
+        var isMounted = mountedIds.indexOf(mod.id) !== -1;
+        var stateTag = mod.enabled
+          ? (isMounted ? '<span class="mm-tag mm-tag-on">Mounted this session</span>' : '<span class="mm-tag mm-tag-on">Loads on next start</span>')
+          : '<span class="mm-tag">Disabled</span>';
         return '<article class="mm-card"><div class="mm-fileicon">RSDK</div><div class="mm-info"><div class="mm-name">' + esc(mod.name) + '</div>' +
           '<div class="mm-meta">' + esc(mod.author) + ' · ' + esc(mod.version) + ' · ZIP ' + size +
           '<br>' + (mod.uncompressedSize ? 'Assets: ' + expanded + ' · ' : '') + esc(mod.files || 0) + ' files' +
-          '<br>' + esc(mod.description) + '</div><div class="mm-tags"><span class="mm-tag">Stored locally</span><span class="mm-tag">Not activated</span></div></div>' +
-          '<button class="mm-queue" data-save="' + esc(mod.id) + '" type="button" aria-pressed="' + (mod.savedForFuture ? 'true' : 'false') + '">' + (mod.savedForFuture ? 'Saved' : 'Save') + '</button>' +
+          '<br>' + esc(mod.description) + '</div><div class="mm-tags"><span class="mm-tag">Stored locally</span>' + stateTag + '</div></div>' +
+          '<button class="mm-queue" data-toggle="' + esc(mod.id) + '" type="button" aria-pressed="' + (mod.enabled ? 'true' : 'false') + '">' + (mod.enabled ? 'Enabled' : 'Enable') + '</button>' +
           '<button class="mm-remove" data-remove="' + esc(mod.id) + '" type="button">Remove</button></article>';
       }).join('');
-      $('mm-list').querySelectorAll('[data-save]').forEach(function (button) {
+      $('mm-list').querySelectorAll('[data-toggle]').forEach(function (button) {
         button.addEventListener('click', function () {
-          var key = button.getAttribute('data-save');
+          var key = button.getAttribute('data-toggle'), nowEnabled;
           allMods().then(function (items) {
             var item = items.find(function (mod) { return mod.id === key; });
             if (!item) return;
-            item.savedForFuture = !item.savedForFuture;
+            item.enabled = !item.enabled;
+            nowEnabled = item.enabled;
             return transaction('readwrite', function (store) { store.put(item); });
-          }).then(function () { status('Library marker updated. This does not enable the mod in-game.'); render(); })
-            .catch(function (error) { status(error.message); });
+          }).then(function () {
+            status((nowEnabled ? 'Enabled' : 'Disabled') + '. Press Restart game to apply the change.');
+            render();
+          }).catch(function (error) { status(error.message); });
         });
       });
       $('mm-list').querySelectorAll('[data-remove]').forEach(function (button) {
@@ -331,7 +518,7 @@
           name: mod.name, fileName: mod.fileName, format: mod.format,
           author: mod.author, version: mod.version, description: mod.description,
           size: mod.size, uncompressedSize: mod.uncompressedSize,
-          files: mod.files, addedAt: mod.addedAt, savedForFuture: !!mod.savedForFuture
+          files: mod.files, addedAt: mod.addedAt, enabled: !!mod.enabled
         };
       });
       var blob = new Blob([JSON.stringify({ application: 'Sonic CD Web Mod Library', packages: data }, null, 2)], { type: 'application/json' });
@@ -355,14 +542,16 @@
     panel.appendChild(button);
   }
 
-  // Deliberately do not install an Emscripten preRun hook: this external engine
-  // has no native mod-loader interface, so mounting files would imply support it lacks.
+  // Must run synchronously, before the (async) engine script starts.
+  installRuntimeHook();
+
   window.SonicCDModLoader = {
     open: open,
     close: close,
     inspectZip: inspectZip,
-    runtimeIntegration: false,
-    version: '0.6.0'
+    probe: probe,
+    runtimeIntegration: true,
+    version: '0.7.0'
   };
 
   if (document.readyState === 'loading') {
