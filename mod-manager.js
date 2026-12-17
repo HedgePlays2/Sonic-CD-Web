@@ -1,4 +1,4 @@
-/* Sonic CD Web - local mod library with runtime mounting (v0.7.0).
+/* Sonic CD Web - local mod library with runtime mounting (v0.7.1).
  *
  * What this does:
  *  1. Imports RSDKv3 mods (ZIP or extracted folder), validates mod.ini, stores them in IndexedDB.
@@ -21,10 +21,12 @@
   var MAX_INI_SIZE = 2 * 1024 * 1024;
   var MODS_ROOT = '/mods';
   var RUN_DEP = 'sonic-cd-mods';
+  var BOOT_FLAG = 'sonic-cd-mods-booting';  // set while mods mount; cleared once the engine is up
 
   // Shared state for this page load (also exposed for debugging in the console).
   var probe = {
     mountRan: false,       // the preRun hook executed
+    skipped: '',           // why mounting was skipped (safe mode / ?nomods), if it was
     running: false,        // the engine finished starting (postRun)
     startupIds: [],        // mods that were mounted at startup
     mounted: [],           // [{id, name, folder, files}]
@@ -204,7 +206,10 @@
     mkdirp(FS, MODS_ROOT);
 
     var lines = ['[Mods]'], used = {};
-    if (mods.length) var zip = await loadZipLibrary();
+    if (mods.length) {
+      try { localStorage.setItem(BOOT_FLAG, '1'); } catch (_) {}
+    }
+    var zip = mods.length ? await loadZipLibrary() : null;
 
     for (var i = 0; i < mods.length; i++) {
       var mod = mods[i];
@@ -214,12 +219,14 @@
       try {
         setLoadingText('Mounting mod ' + (i + 1) + ' of ' + mods.length + ': ' + mod.name);
         reader = new zip.ZipReader(new zip.BlobReader(mod.blob));
-        var entries = await reader.getEntries();
+        var allEntries = await reader.getEntries();
+        var entries = allEntries.filter(function (x) {
+          return !x.directory && x.filename.indexOf(base) === 0 && safeRelativePath(x.filename.slice(base.length));
+        });
         for (var j = 0; j < entries.length; j++) {
           var e = entries[j];
-          if (e.directory || e.filename.indexOf(base) !== 0) continue;
           var rel = e.filename.slice(base.length);
-          if (!safeRelativePath(rel)) continue;
+          if (j % 20 === 0) setLoadingText('Mounting ' + mod.name + ': ' + j + ' of ' + entries.length + ' files');
           var target = MODS_ROOT + '/' + folder + '/' + rel;
           mkdirp(FS, target.slice(0, target.lastIndexOf('/')));
           var data = await e.getData(new zip.Uint8ArrayWriter());
@@ -273,6 +280,19 @@
       probe.mountRan = true;
       var FSobj = (typeof FS !== 'undefined') ? FS : (M.FS || null);
       if (!FSobj) { probe.errors.push('The engine filesystem was not available, so mods could not be mounted.'); return; }
+      var crashed = false;
+      try { crashed = localStorage.getItem(BOOT_FLAG) === '1'; } catch (_) {}
+      var forceOff = /[?&]nomods(=|&|$)/.test(location.search);
+      if (forceOff || crashed) {
+        probe.skipped = forceOff
+          ? 'Mods were skipped because the page was opened with ?nomods.'
+          : 'The last start with mods enabled never finished loading, so mods were skipped this time. Disable or remove the mod that caused it, then restart.';
+        try { localStorage.removeItem(BOOT_FLAG); } catch (_) {}
+        mkdirp(FSobj, MODS_ROOT);
+        try { FSobj.writeFile(MODS_ROOT + '/modconfig.ini', '[Mods]\n'); } catch (_) {}
+        installProbe(FSobj);
+        return;
+      }
       var add = (typeof addRunDependency === 'function') ? addRunDependency : M.addRunDependency;
       var rem = (typeof removeRunDependency === 'function') ? removeRunDependency : M.removeRunDependency;
       if (add) add(RUN_DEP);
@@ -287,6 +307,7 @@
 
     M.postRun.push(function () {
       probe.running = true;
+      try { localStorage.removeItem(BOOT_FLAG); } catch (_) {}
       if (window.__sonicCDModUIRefresh) window.__sonicCDModUIRefresh();
     });
   }
@@ -359,11 +380,13 @@
     var enabled = mods.filter(function (m) { return m.enabled; });
     var enabledIds = enabled.map(function (m) { return m.id; }).sort().join(',');
     var startupIds = probe.startupIds.slice().sort().join(',');
-    var pending = probe.mountRan && enabledIds !== startupIds;
+    var pending = probe.mountRan && !probe.skipped && enabledIds !== startupIds;
     var cls = 'mm-warning', html;
 
     if (!probe.mountRan) {
       html = '<b>Mods were not mounted this session.</b> The mod manager loaded after the game engine started. Reload the page and try again.';
+    } else if (probe.skipped) {
+      html = '<b>Mods are off for this launch.</b> ' + esc(probe.skipped);
     } else if (probe.errors.length) {
       html = '<b>Mount problem:</b> ' + probe.errors.map(esc).join('<br>');
     } else if (probe.touched.length) {
@@ -551,7 +574,7 @@
     inspectZip: inspectZip,
     probe: probe,
     runtimeIntegration: true,
-    version: '0.7.0'
+    version: '0.7.1'
   };
 
   if (document.readyState === 'loading') {
