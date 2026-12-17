@@ -1,5 +1,5 @@
 /* Sonic CD PWA app-shell cache. The large game engine/data are hosted remotely. */
-const CACHE_NAME = 'sonic-cd-pwa-v12';
+const CACHE_NAME = 'sonic-cd-pwa-v13';
 const APP_SHELL = [
   './',
   './index.html',
