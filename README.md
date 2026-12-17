@@ -33,9 +33,10 @@ The original web port was made by **Crush Arcade**. This repository hosts the we
 
 Use the **Mods** button in the game controls to open the local mod library.
 
-- Import an extracted RSDKv3 mod folder directly, or import a ZIP containing `mod.ini` plus its `Data/` and/or `Videos/` files.
-- The importer reads the RSDKv3 metadata fields: `Name`, `Description`, `Author`, `Version`, and flags such as `TxtScripts`.
-- Imported packages are stored in this browser using IndexedDB. Use **Queue** to mount a package into the engine's virtual `mods/` folder during Emscripten startup. Removing browser site data may remove the local library.
-- The mount hook creates each mod folder and `mods/modconfig.ini` before the game starts. The library can also export a JSON inventory of its packages.
+1. **Import** an extracted RSDKv3 mod folder, or a ZIP containing `mod.ini` plus its `Data/` and/or `Videos/` files. The importer reads `Name`, `Description`, `Author`, `Version` and flags such as `TxtScripts`.
+2. Press **Enable** on each mod you want to play.
+3. Press **Restart game**. Mods load at startup only, so any change to the enabled set needs a restart.
 
-**Compatibility note:** files are now mounted into the virtual filesystem, but actual gameplay changes still depend on the current external engine binary having RSDKv3's native mod loader enabled. Test with a simple asset-replacement mod first; a successful mount message alone does not prove the engine loaded the replacement. The game data itself remains externally hosted; this project does not redistribute it.
+Imported packages are stored in this browser using IndexedDB (clearing site data removes them). On every game start, each enabled mod is copied into the engine's virtual filesystem as `mods/<ModFolder>/...`, and `mods/modconfig.ini` is generated with a `[Mods]` section listing them (`<ModFolder>=y`).
+
+**Engine check:** the game engine is hosted externally, so whether it honours the `mods/` folder depends on that build including RSDKv3's native mod loader. The Mod Library watches the engine's filesystem access and tells you at the top of the window whether the engine actually looked at `mods/` (loader present) or never touched it (no loader, so mods will not change gameplay). Test with a simple asset-replacement mod first. The game data itself remains externally hosted; this project does not redistribute it.
