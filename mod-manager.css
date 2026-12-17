@@ -10,6 +10,8 @@
 #mod-manager .mm-close{background:#1b2b22;border:1px solid #3b5945;color:#fff;border-radius:9px;padding:9px 13px;cursor:pointer}
 #mod-manager .mm-body{padding:22px 24px}
 #mod-manager .mm-warning{border:1px solid #725d2b;background:#332b16;color:#f8e8b5;border-radius:10px;padding:12px 14px;font-size:13px;line-height:1.55;margin-bottom:18px}
+#mod-manager .mm-note{border:1px solid #2d6b47;background:#12281c;color:#b9f0cf;border-radius:10px;padding:12px 14px;font-size:13px;line-height:1.55;margin-bottom:18px}
+#mod-manager code{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:.92em;background:#0006;padding:1px 5px;border-radius:5px}
 #mod-manager .mm-actions{display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin-bottom:18px}
 #mod-manager .mm-primary{background:#20b765;color:#04140b;border:0;border-radius:9px;padding:11px 16px;font-weight:900;cursor:pointer}
 #mod-manager .mm-secondary{background:#18251d;color:#e9f5ed;border:1px solid #36523f;border-radius:9px;padding:10px 14px;cursor:pointer}
@@ -23,6 +25,7 @@
 #mod-manager .mm-meta{color:#9caf9f;font-size:12px;margin-top:4px;line-height:1.45}
 #mod-manager .mm-tags{display:flex;flex-wrap:wrap;gap:5px;margin-top:8px}
 #mod-manager .mm-tag{font-size:10px;text-transform:uppercase;letter-spacing:.5px;padding:4px 7px;border-radius:20px;background:#1b3425;color:#8ce8ae}
+#mod-manager .mm-tag-on{background:#20b765;color:#04140b;font-weight:800}
 #mod-manager .mm-remove{background:#301b1b;color:#ffb6b6;border:1px solid #633232;border-radius:8px;padding:8px 10px;cursor:pointer}
 #mod-manager .mm-foot{color:#829286;font-size:11px;line-height:1.5;margin-top:18px}
 #mod-manager .mm-status{min-height:20px;color:#82e5a8;font-size:12px;margin-top:10px}
